@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"image"
 	"image/draw"
@@ -16,15 +17,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/richardwilkes/img_for_mapping/internal/config"
 	_ "github.com/richardwilkes/img_for_mapping/internal/webp"
-	"github.com/richardwilkes/toolbox/atexit"
-	"github.com/richardwilkes/toolbox/cmdline"
-	"github.com/richardwilkes/toolbox/errs"
-	"github.com/richardwilkes/toolbox/fatal"
-	"github.com/richardwilkes/toolbox/taskqueue"
-	"github.com/richardwilkes/toolbox/txt"
-	"github.com/richardwilkes/toolbox/xio"
+	"github.com/richardwilkes/toolbox/v2/errs"
+	"github.com/richardwilkes/toolbox/v2/xflag"
+	"github.com/richardwilkes/toolbox/v2/xio"
+	"github.com/richardwilkes/toolbox/v2/xos"
+	"github.com/richardwilkes/toolbox/v2/xstrings"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
 )
@@ -36,32 +34,66 @@ var (
 	ppiRegex  = regexp.MustCompile(`@(\d+) ppi`)
 )
 
-func main() {
-	cmdline.AppName = "Image Processing for Mapping"
-	cmdline.CopyrightStartYear = "2021"
-	cmdline.CopyrightHolder = "Richard A. Wilkes"
-	cmdline.AppVersion = "1.3"
-
-	cfg := config.Default()
-	cl := cmdline.New(true)
-	cfg.AddCmdLineOptions(cl)
-	args := cl.Parse(os.Args[1:])
-
-	if _, err := exec.LookPath(cwebp); err != nil {
-		slog.Error(cwebp + " is not installed")
-		atexit.Exit(1)
-	}
-	cfg.Validate()
-
-	queue := taskqueue.New(taskqueue.RecoveryHandler(func(err error) { slog.Error(err.Error()) }))
-	for _, one := range collectFilesToProcess(args) {
-		queue.Submit(createTask(cfg, one))
-	}
-	queue.Shutdown()
-	atexit.Exit(0)
+type config struct {
+	ForceSize           string
+	InputPixelsPerInch  int
+	OutputPixelsPerInch int
+	Quality             int
+	KeepGoing           bool
 }
 
-func createTask(cfg *config.Config, imgPath string) func() {
+func main() {
+	xos.AppName = "Image Processing for Mapping"
+	xos.CopyrightStartYear = "2021"
+	xos.CopyrightHolder = "Richard A. Wilkes"
+	xos.AppVersion = "1.4"
+
+	cfg := config{
+		InputPixelsPerInch:  140,
+		OutputPixelsPerInch: 0,
+		Quality:             75,
+	}
+	flag.IntVar(&cfg.InputPixelsPerInch, "ppi", cfg.InputPixelsPerInch,
+		"The expected pixels-per-inch of the image files")
+	flag.IntVar(&cfg.OutputPixelsPerInch, "resize", cfg.OutputPixelsPerInch,
+		"The desired output `ppi` of the image files. If 0, defaults to the input ppi")
+	flag.IntVar(&cfg.Quality, "quality", cfg.Quality, "The desired quality")
+	flag.BoolVar(&cfg.KeepGoing, "skip", cfg.KeepGoing,
+		"Skip over image files that are invalid due to ppi or size mis-matches")
+	flag.StringVar(&cfg.ForceSize, "force", cfg.ForceSize,
+		"Force the output `dimensions` to be a specific grid size of the desired output ppi, e.g. '4x5'. When this option is set, the input ppi is ignored")
+	xflag.AddVersionFlags()
+	xflag.SetUsage(nil, "", "[path]...")
+	xflag.Parse()
+	args := flag.Args()
+
+	if _, err := exec.LookPath(cwebp); err != nil {
+		xos.ExitWithMsg(cwebp + " is not installed")
+	}
+
+	if cfg.InputPixelsPerInch < 50 || cfg.InputPixelsPerInch > 600 {
+		xos.ExitWithMsg("input pixels per inch must be in the range 50 to 600")
+	}
+
+	if cfg.OutputPixelsPerInch == 0 {
+		cfg.OutputPixelsPerInch = cfg.InputPixelsPerInch
+	} else if cfg.OutputPixelsPerInch < 50 || cfg.OutputPixelsPerInch > 600 {
+		xos.ExitWithMsg("output pixels per inch must be either unset or in the range 50 to 600")
+	}
+
+	if cfg.Quality < 0 || cfg.Quality > 100 {
+		xos.ExitWithMsg("quality must be in the range 0 to 100")
+	}
+
+	queue := xos.NewTaskQueue(&xos.TaskQueueConfig{})
+	for _, one := range collectFilesToProcess(args) {
+		queue.Submit(createTask(&cfg, one))
+	}
+	queue.Shutdown()
+	xos.Exit(0)
+}
+
+func createTask(cfg *config, imgPath string) func() {
 	return func() {
 		remove, err := processImage(cfg, imgPath)
 		if err != nil {
@@ -83,7 +115,7 @@ func collectFilesToProcess(args []string) []string {
 		extToProcess[one] = true
 	}
 	for _, one := range args {
-		fatal.IfErr(filepath.Walk(one, func(path string, info fs.FileInfo, err error) error {
+		xos.ExitIfErr(filepath.Walk(one, func(path string, info fs.FileInfo, err error) error {
 			if err != nil {
 				return err
 			}
@@ -111,11 +143,11 @@ func collectFilesToProcess(args []string) []string {
 	for k := range all {
 		sorted = append(sorted, k)
 	}
-	txt.SortStringsNaturalAscending(sorted)
+	xstrings.SortStringsNaturalAscending(sorted)
 	return sorted
 }
 
-func processImage(cfg *config.Config, imgPath string) (bool, error) {
+func processImage(cfg *config, imgPath string) (bool, error) {
 	img, err := loadImage(imgPath)
 	if err != nil {
 		return false, err
@@ -157,7 +189,7 @@ func processImage(cfg *config.Config, imgPath string) (bool, error) {
 				}
 				return false, errs.New("image has wrong dimensions: " + imgPath)
 			}
-			newPath = txt.CollapseSpaces(newPath[:result[0]] + newPath[result[1]:])
+			newPath = xstrings.CollapseSpaces(newPath[:result[0]] + newPath[result[1]:])
 		}
 		if result := ppiRegex.FindStringSubmatchIndex(newPath); len(result) == 4 {
 			var ppi int
@@ -170,7 +202,7 @@ func processImage(cfg *config.Config, imgPath string) (bool, error) {
 				}
 				return false, errs.New("image has wrong pixels-per-inch in name: " + imgPath)
 			}
-			newPath = txt.CollapseSpaces(newPath[:result[0]] + newPath[result[1]:])
+			newPath = xstrings.CollapseSpaces(newPath[:result[0]] + newPath[result[1]:])
 		}
 		if w > 16383 {
 			rgba, ok := img.(*image.RGBA)
@@ -239,8 +271,8 @@ func processImage(cfg *config.Config, imgPath string) (bool, error) {
 			fmt.Println(str)
 		}
 		if !needRemove {
-			fatal.IfErr(os.Remove(imgPath))
-			fatal.IfErr(os.Rename(newPath, newPath[:len(newPath)-6]+".webp"))
+			xos.ExitIfErr(os.Remove(imgPath))
+			xos.ExitIfErr(os.Rename(newPath, newPath[:len(newPath)-6]+".webp"))
 		}
 		return needRemove, nil
 	}
@@ -260,7 +292,7 @@ func loadImage(imgPath string) (image.Image, error) {
 	return img, nil
 }
 
-func writeChunkAsPNG(filePath string, img image.Image, cfg *config.Config) (bool, error) {
+func writeChunkAsPNG(filePath string, img image.Image, cfg *config) (bool, error) {
 	f, err := os.Create(filePath)
 	if err != nil {
 		return false, errs.NewWithCause("unable to create "+filePath, err)
@@ -272,7 +304,7 @@ func writeChunkAsPNG(filePath string, img image.Image, cfg *config.Config) (bool
 		return false, errs.NewWithCause("unable to encode "+filePath, err)
 	}
 	defer func() {
-		fatal.IfErr(os.Remove(filePath))
+		xos.ExitIfErr(os.Remove(filePath))
 	}()
 	return processImage(cfg, filePath)
 }
