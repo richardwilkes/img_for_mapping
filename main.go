@@ -18,11 +18,11 @@ import (
 	"strings"
 
 	_ "github.com/richardwilkes/img_for_mapping/internal/webp"
-	"github.com/richardwilkes/toolbox/v2/errs"
-	"github.com/richardwilkes/toolbox/v2/xflag"
-	"github.com/richardwilkes/toolbox/v2/xio"
-	"github.com/richardwilkes/toolbox/v2/xos"
-	"github.com/richardwilkes/toolbox/v2/xstrings"
+	"github.com/richardwilkes/toolbox/v3/errs"
+	"github.com/richardwilkes/toolbox/v3/xflag"
+	"github.com/richardwilkes/toolbox/v3/xio"
+	"github.com/richardwilkes/toolbox/v3/xos"
+	"github.com/richardwilkes/toolbox/v3/xstrings"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
 )
@@ -64,7 +64,7 @@ func main() {
 		"Force the output `dimensions` to be a specific grid size of the desired output ppi, e.g. '4x5'. When this option is set, the input ppi is ignored")
 	xflag.AddVersionFlags()
 	xflag.SetUsage(nil, "", "[path]...")
-	xflag.Parse()
+	xos.ExitIfErr(xflag.Parse())
 	args := flag.Args()
 
 	if _, err := exec.LookPath(cwebp); err != nil {
